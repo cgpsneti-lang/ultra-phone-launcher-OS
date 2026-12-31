@@ -239,11 +239,6 @@ private fun Launcher(
             } else {
                 BoxWithConstraints(
                     Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 13.dp, vertical = 8.dp)
-                        .pointerInput(Unit) {
-                            var drag = 0f
-                            detectVerticalDragGestures(onDragStart = { drag = 0f }, onVerticalDrag = { _, amount -> drag += amount },
-                                onDragEnd = { if (drag < -70.dp.toPx()) drawer = true })
-                        }
                 ) {
                     val compact = maxHeight < 650.dp
                     val availableWidth = maxWidth
@@ -338,8 +333,6 @@ private fun Launcher(
                 }
             }
         }
-    }
-
         SideNeonGlow(phase)
     }
 
