@@ -202,7 +202,7 @@ private fun Launcher(
     dial: () -> Unit, messages: () -> Unit, contacts: () -> Unit, weather: () -> Unit,
     defaultHome: () -> Unit, systemSettings: () -> Unit, pickWallpaper: () -> Unit
 ) {
-    var drawer by remember { mutableStateOf(false) }
+    var drawer by remember { mutableStateOf(true) }
     var settings by remember { mutableStateOf(false) }
     var red by remember { mutableStateOf(false) }
     LaunchedEffect(active, cycle, drawer, settings) {
@@ -458,8 +458,8 @@ private fun AppDrawer(apps: List<LaunchApp>, accent: Color, secondary: Color, cl
     val matches = remember(apps, search) { apps.filter { it.title.contains(search, ignoreCase = true) } }
     Column(Modifier.fillMaxSize().background(Night.copy(alpha = .76f)).systemBarsPadding().padding(18.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("All apps", color = White, fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            IconButton(onClick = close) { Icon(Icons.Filled.Close, "Close app drawer", tint = White) }
+            Text("APP DISPLAY", color = White, fontSize = 25.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.5.sp, modifier = Modifier.weight(1f))
+            IconButton(onClick = close) { Icon(Icons.Filled.ChevronRight, "Open dashboard", tint = Cyan) }
         }
         Spacer(Modifier.height(10.dp))
         Row(glass(Modifier.fillMaxWidth(), accent, secondary).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -468,7 +468,7 @@ private fun AppDrawer(apps: List<LaunchApp>, accent: Color, secondary: Color, cl
             BasicTextField(search, { search = it }, modifier = Modifier.weight(1f), singleLine = true,
                 textStyle = TextStyle(color = White, fontSize = 16.sp),
                 cursorBrush = SolidColor(accent),
-                decorationBox = { inner -> Box { if (search.isEmpty()) Text("Search apps", color = Soft); inner() } })
+                decorationBox = { inner -> Box { if (search.isEmpty()) Text("Search installed apps", color = Soft); inner() } })
             if (search.isNotEmpty()) IconButton(onClick = { search = "" }) { Icon(Icons.Filled.Close, "Clear search", tint = White) }
         }
         Spacer(Modifier.height(18.dp))
