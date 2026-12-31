@@ -1,309 +1,435 @@
 package com.lime.ultralauncher
 
+import android.app.role.RoleManager
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.drawable.Drawable
+import android.graphics.Canvas as AndroidCanvas
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.PowerManager
 import android.os.StatFs
+import android.provider.ContactsContract
+import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Apps
-import androidx.compose.material.icons.filled.Cloud
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
-private val White = Color(0xFFF8F7FF)
-private val Muted = Color(0xFFD9D8F2)
-private val Cyan = Color(0xFF54EFFF)
-private val Blue = Color(0xFF2458FF)
-private val Violet = Color(0xFF8D36E8)
+private val White = Color(0xFFF5F7FF)
+private val Soft = Color(0xFFD0DEFF)
+private val Cyan = Color(0xFF00E8FF)
+private val Violet = Color(0xFFB54AFF)
+private val Red = Color(0xFFFF3E4C)
+private val Night = Color(0xFF02051C)
+private val Glass = RoundedCornerShape(25.dp)
 
-data class LaunchApp(val title: String, val packageName: String, val icon: Bitmap)
+private data class LaunchApp(val title: String, val component: ComponentName, val icon: ImageBitmap)
+private data class PhoneStats(val battery: Int?, val used: Long?, val total: Long?)
 
 class MainActivity : ComponentActivity() {
+    private var foreground by mutableStateOf(false)
+    private var resumeCount by mutableStateOf(0)
+    private val homeRoleRequest = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         window.statusBarColor = android.graphics.Color.TRANSPARENT
         window.navigationBarColor = android.graphics.Color.TRANSPARENT
-        @Suppress("DEPRECATION")
-        window.decorView.systemUiVisibility = (
-            android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
-            android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
-            android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-        )
-        val homeRole = getSystemService(android.app.role.RoleManager::class.java)
-        val homeRoleRequest = registerForActivityResult(
-            androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
-        ) { }
-        if (homeRole != null &&
-            homeRole.isRoleAvailable(android.app.role.RoleManager.ROLE_HOME) &&
-            !homeRole.isRoleHeld(android.app.role.RoleManager.ROLE_HOME)) {
-            homeRoleRequest.launch(homeRole.createRequestRoleIntent(android.app.role.RoleManager.ROLE_HOME))
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
         }
-        val apps = loadLaunchableApps()
-        val battery = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        val level = battery?.getIntExtra("level", -1) ?: -1
-        val scale = battery?.getIntExtra("scale", 100) ?: 100
-        val batteryPercent = if (level >= 0 && scale > 0) (level * 100f / scale).roundToInt() else 0
-        val stat = StatFs(Environment.getDataDirectory().path)
-        val availableGb = stat.availableBytes / (1024.0 * 1024.0 * 1024.0)
+        val preferences = getSharedPreferences("ultra", Context.MODE_PRIVATE)
         setContent {
-            UltraLauncher(
-                apps = apps,
-                batteryPercent = batteryPercent,
-                availableStorage = String.format(Locale.getDefault(), "%.1f GB", availableGb),
-                onLaunch = { pkg -> packageManager.getLaunchIntentForPackage(pkg)?.let { startActivity(it) } },
-                onSearch = { query ->
-                    val intent = Intent(Intent.ACTION_WEB_SEARCH).putExtra("query", query)
-                    try { startActivity(intent) } catch (_: Exception) {
-                        startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://www.google.com/search?q=" + android.net.Uri.encode(query))))
-                    }
+            var cycle by remember { mutableStateOf(preferences.getBoolean("cycle", true)) }
+            val apps by produceState<List<LaunchApp>>(emptyList(), resumeCount) {
+                value = withContext(Dispatchers.IO) { loadApps() }
+            }
+            val stats by produceState(PhoneStats(null, null, null), resumeCount, foreground) {
+                while (foreground) {
+                    value = withContext(Dispatchers.IO) { readStats() }
+                    delay(15000)
                 }
-            )
+            }
+            val powerSaver = remember(resumeCount) {
+                getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
+            }
+            MaterialTheme(colorScheme = darkColorScheme(primary = Cyan, surface = Color(0xFF11152B))) {
+                Launcher(
+                    apps, stats, foreground && !powerSaver, cycle,
+                    onCycle = { cycle = it; preferences.edit().putBoolean("cycle", it).apply() },
+                    launch = { app -> safeStart(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                        .setComponent(app.component).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)) },
+                    dial = { safeStart(Intent(Intent.ACTION_DIAL)) },
+                    messages = { safeStart(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:"))) },
+                    contacts = { safeStart(Intent(Intent.ACTION_VIEW, ContactsContract.Contacts.CONTENT_URI)) },
+                    weather = { safeStart(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=local+weather"))) },
+                    defaultHome = { requestHome() },
+                    systemSettings = { safeStart(Intent(Settings.ACTION_SETTINGS)) }
+                )
+            }
+            LaunchedEffect(foreground) {
+                if (foreground && !preferences.getBoolean("homePrompted", false)) {
+                    preferences.edit().putBoolean("homePrompted", true).apply()
+                    requestHome()
+                }
+            }
         }
+    }
+
+    override fun onResume() { super.onResume(); resumeCount++; foreground = true }
+    override fun onPause() { foreground = false; super.onPause() }
+
+    private fun requestHome() {
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                val role = getSystemService(RoleManager::class.java)
+                if (role != null && role.isRoleAvailable(RoleManager.ROLE_HOME)) {
+                    if (!role.isRoleHeld(RoleManager.ROLE_HOME)) {
+                        homeRoleRequest.launch(role.createRequestRoleIntent(RoleManager.ROLE_HOME))
+                    } else {
+                        Toast.makeText(this, "Ultra is your default Home app", Toast.LENGTH_SHORT).show()
+                    }
+                    return
+                }
+            }
+            safeStart(Intent(Settings.ACTION_HOME_SETTINGS))
+        } catch (_: Exception) { safeStart(Intent(Settings.ACTION_HOME_SETTINGS)) }
+    }
+
+    private fun safeStart(intent: Intent) {
+        try { startActivity(intent) }
+        catch (_: Exception) { Toast.makeText(this, "No compatible app available", Toast.LENGTH_SHORT).show() }
     }
 
     @Suppress("DEPRECATION")
-    private fun loadLaunchableApps(): List<LaunchApp> {
-        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        return packageManager.queryIntentActivities(intent, PackageManager.MATCH_ALL)
+    private fun loadApps(): List<LaunchApp> = try {
+        packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
             .mapNotNull { info ->
-                val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
-                if (pkg == packageName) return@mapNotNull null
-                val drawable = try { packageManager.getApplicationIcon(pkg) } catch (_: Exception) { null }
-                    ?: return@mapNotNull null
-                LaunchApp(info.loadLabel(packageManager).toString(), pkg, drawable.toBitmap())
-            }
-            .distinctBy { it.packageName }
-            .sortedBy { it.title.lowercase(Locale.getDefault()) }
-    }
+                try {
+                    val activity = info.activityInfo ?: return@mapNotNull null
+                    if (activity.packageName == packageName) return@mapNotNull null
+                    val drawable = info.loadIcon(packageManager)
+                    val bitmap = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
+                    drawable.setBounds(0, 0, 96, 96)
+                    drawable.draw(AndroidCanvas(bitmap))
+                    LaunchApp(info.loadLabel(packageManager).toString(), ComponentName(activity.packageName, activity.name), bitmap.asImageBitmap())
+                } catch (_: Exception) { null }
+            }.distinctBy { it.component }.sortedBy { it.title.lowercase(Locale.getDefault()) }
+    } catch (_: Exception) { emptyList() }
 
-    private fun Drawable.toBitmap(): Bitmap {
-        val bitmap = Bitmap.createBitmap(144, 144, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        setBounds(0, 0, canvas.width, canvas.height)
-        draw(canvas)
-        return bitmap
+    private fun readStats(): PhoneStats {
+        val battery = runCatching {
+            val intent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val level = intent?.getIntExtra("level", -1) ?: -1
+            val scale = intent?.getIntExtra("scale", -1) ?: -1
+            if (level >= 0 && scale > 0) (level * 100f / scale).roundToInt().coerceIn(0, 100) else null
+        }.getOrNull()
+        val disk = runCatching { StatFs(Environment.getDataDirectory().path) }.getOrNull()
+        return PhoneStats(battery, disk?.let { it.totalBytes - it.availableBytes }, disk?.totalBytes)
     }
 }
 
 @Composable
-private fun UltraLauncher(
-    apps: List<LaunchApp>,
-    batteryPercent: Int,
-    availableStorage: String,
-    onLaunch: (String) -> Unit,
-    onSearch: (String) -> Unit
+private fun Launcher(
+    apps: List<LaunchApp>, stats: PhoneStats, active: Boolean, cycle: Boolean,
+    onCycle: (Boolean) -> Unit, launch: (LaunchApp) -> Unit,
+    dial: () -> Unit, messages: () -> Unit, contacts: () -> Unit, weather: () -> Unit,
+    defaultHome: () -> Unit, systemSettings: () -> Unit
 ) {
-    var drawerOpen by remember { mutableStateOf(false) }
-    var searchText by remember { mutableStateOf("") }
-    val clock by produceState(initialValue = Date()) {
-        while (true) { value = Date(); delay(1000) }
+    var drawer by remember { mutableStateOf(false) }
+    var settings by remember { mutableStateOf(false) }
+    var red by remember { mutableStateOf(false) }
+    LaunchedEffect(active, cycle, drawer, settings) {
+        red = false
+        if (active && cycle && !drawer && !settings) {
+            while (true) { delay(2000); red = !red }
+        }
     }
-    val time = remember(clock) { SimpleDateFormat("HH:mm", Locale.getDefault()).format(clock) }
-    val day = remember(clock) { SimpleDateFormat("EEE", Locale.getDefault()).format(clock).uppercase(Locale.getDefault()) }
-    val month = remember(clock) { SimpleDateFormat("MMM", Locale.getDefault()).format(clock).uppercase(Locale.getDefault()) }
-    val dateNumber = remember(clock) { SimpleDateFormat("dd", Locale.getDefault()).format(clock) }
-    val motion = rememberInfiniteTransition(label = "wallpaper-motion")
-    val drift by motion.animateFloat(0f, 1f, infiniteRepeatable(tween(12000, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "drift")
-    BackHandler(enabled = drawerOpen) { drawerOpen = false }
-
-    Box(Modifier.fillMaxSize().background(
-        Brush.linearGradient(
-            0.0f to Color(0xFF180052),
-            0.28f to Color(0xFF1735D8),
-            0.58f to Color(0xFF00CBEA),
-            0.82f to Color(0xFF1745E9),
-            1.0f to Color(0xFF31006C)
-        )
-    )) {
-        Box(Modifier.align(Alignment.TopEnd).padding(top = (80 + drift * 35).dp).size(360.dp)
-            .background(Brush.radialGradient(listOf(Color(0xFF4D18FF).copy(alpha = .92f), Color.Transparent)), CircleShape))
-        Box(Modifier.align(Alignment.CenterStart).padding(start = (-170).dp).size(420.dp)
-            .background(Brush.radialGradient(listOf(Cyan.copy(alpha = .9f), Color.Transparent)), CircleShape))
-        Box(Modifier.align(Alignment.BottomEnd).padding(end = (-100).dp, bottom = 40.dp).size(430.dp)
-            .background(Brush.radialGradient(listOf(Color(0xFF006EFF).copy(alpha = .9f), Color.Transparent)), CircleShape))
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF14002D).copy(alpha = .30f), Color.Transparent, Color(0xFF130044).copy(alpha = .34f)))))
-
-        if (!drawerOpen) {
-            Column(
-                Modifier.fillMaxSize().padding(start = 22.dp, end = 22.dp, top = 58.dp, bottom = 10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(time, color = White, fontSize = 72.sp, fontWeight = FontWeight.ExtraLight, letterSpacing = (-3).sp,
-                        style = TextStyle(brush = Brush.horizontalGradient(listOf(Color(0xFF318CFF), Color(0xFFF0C9FF)))))
-                    Spacer(Modifier.height(18.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        MetricPanel("POWER RESERVE", "$batteryPercent%", batteryPercent / 100f, Modifier.weight(1f))
-                        MetricPanel("INT. STORAGE USE", availableStorage, .68f, Modifier.weight(1f))
-                    }
-                    Spacer(Modifier.height(28.dp))
-                    WeatherPanel()
-                }
-
-                Column(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 170.dp, topEnd = 170.dp))
-                        .background(Brush.verticalGradient(listOf(Color(0xFFB04DDB).copy(alpha = .34f), Color(0xFF42108A).copy(alpha = .58f))))
-                        .padding(start = 14.dp, end = 14.dp, top = 20.dp, bottom = 12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+    val phase by animateFloatAsState(if (red) 1f else 0f, tween(700), label = "Blue to red")
+    val accent = lerp(Cyan, Red, phase)
+    val secondary = lerp(Violet, Color(0xFFB00023), phase)
+    val now by produceState(Date(), active) {
+        while (active) { value = Date(); delay(1000) }
+    }
+    val locale = Locale.getDefault()
+    val clock = remember(now) { SimpleDateFormat("h:mm", locale).format(now) }
+    val meridiem = remember(now) { SimpleDateFormat("a", locale).format(now) }
+    val date = remember(now) { SimpleDateFormat("EEE, MMM d, yyyy", locale).format(now) }
+    val preferred = listOf("com.google.android.youtube", "com.spotify.music", "com.android.vending",
+        "com.android.chrome", "com.google.android.gm", "com.google.android.apps.maps",
+        "com.google.android.apps.photos", "com.android.camera2")
+    val ordered = remember(apps) {
+        val chosen = preferred.mapNotNull { pkg -> apps.firstOrNull { it.component.packageName == pkg } }
+        (chosen + apps).distinctBy { it.component }
+    }
+    BackHandler(enabled = drawer) { drawer = false }
+    Box(Modifier.fillMaxSize().background(Night)) {
+        RibbonWallpaper(phase)
+        Crossfade(targetState = drawer, animationSpec = tween(240), label = "Drawer") { open ->
+            if (open) {
+                AppDrawer(apps, accent, secondary, { drawer = false }, launch)
+            } else {
+                BoxWithConstraints(
+                    Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 13.dp, vertical = 8.dp)
+                        .pointerInput(Unit) {
+                            var drag = 0f
+                            detectVerticalDragGestures(onDragStart = { drag = 0f }, onVerticalDrag = { _, amount -> drag += amount },
+                                onDragEnd = { if (drag < -70.dp.toPx()) drawer = true })
+                        }
                 ) {
-                    val dockApps = apps.take(5)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                        dockApps.take(5).forEach { app -> DockIcon(app) { onLaunch(app.packageName) } }
+                    val compact = maxHeight < 650.dp
+                    val iconSize = if (compact) 55.dp else 68.dp
+                    val pages = remember(ordered) { ordered.chunked(8) }
+                    val pager = rememberPagerState(pageCount = { pages.size.coerceAtLeast(1) })
+                    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+                        Column(verticalArrangement = Arrangement.spacedBy(if (compact) 9.dp else 15.dp)) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Column(Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.Bottom) {
+                                        Text(clock, style = TextStyle(brush = Brush.horizontalGradient(listOf(accent, secondary)),
+                                            fontSize = if (maxWidth < 340.dp) 49.sp else 60.sp,
+                                            fontWeight = FontWeight.Bold, letterSpacing = (-3).sp), maxLines = 1)
+                                        Text(meridiem, color = secondary, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(start = 3.dp, bottom = 9.dp))
+                                    }
+                                    Text(date, color = White, fontSize = if (compact) 14.sp else 17.sp, fontWeight = FontWeight.Medium)
+                                }
+                                Column(glass(Modifier.width(if (maxWidth < 340.dp) 88.dp else 104.dp), accent, secondary)
+                                    .padding(vertical = 13.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Icon(Icons.Filled.BatteryFull, "Battery", tint = Color(0xFF43F598), modifier = Modifier.size(32.dp))
+                                    Text(stats.battery?.let { "$it%" } ?: "—", color = White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                                    Text("Battery", color = Soft, fontSize = 12.sp)
+                                }
+                            }
+                            Row(glass(Modifier.fillMaxWidth().clickable(onClick = weather), accent, secondary)
+                                .padding(horizontal = 16.dp, vertical = if (compact) 12.dp else 16.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                Icon(Icons.Filled.Cloud, null, tint = accent, modifier = Modifier.size(43.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text("Local weather", color = White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                                    Text("Tap for current forecast", color = Soft, fontSize = 12.sp)
+                                }
+                                Icon(Icons.Filled.ChevronRight, "Open forecast", tint = White)
+                            }
+                            val fraction = if (stats.used != null && stats.total != null && stats.total > 0)
+                                (stats.used.toDouble() / stats.total).toFloat().coerceIn(0f, 1f) else 0f
+                            Row(glass(Modifier.fillMaxWidth(), accent, secondary).padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Icon(Icons.Filled.Storage, "Internal storage", tint = accent, modifier = Modifier.size(29.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(if (stats.used != null && stats.total != null) "${gb(stats.used)} / ${gb(stats.total)}" else "Internal storage",
+                                        color = White, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
+                                    Spacer(Modifier.height(6.dp))
+                                    Box(Modifier.fillMaxWidth().height(7.dp).clip(CircleShape).background(Color.White.copy(alpha = .16f))) {
+                                        Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(Brush.horizontalGradient(listOf(accent, secondary))))
+                                    }
+                                }
+                                Text(if (stats.total != null) "${(fraction * 100).roundToInt()}%" else "—", color = accent, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        Column {
+                            HorizontalPager(state = pager, modifier = Modifier.fillMaxWidth()) { page ->
+                                val entries = pages.getOrNull(page).orEmpty()
+                                Column(verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 18.dp)) {
+                                    repeat(2) { row ->
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                                            repeat(4) { col ->
+                                                val app = entries.getOrNull(row * 4 + col)
+                                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                                    if (app != null) AppTile(app, accent, secondary, iconSize, { launch(app) })
+                                                    else Spacer(Modifier.size(iconSize))
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Row(Modifier.fillMaxWidth().padding(vertical = 9.dp), horizontalArrangement = Arrangement.Center) {
+                                repeat(pages.size.coerceIn(1, 7)) { index ->
+                                    Box(Modifier.padding(horizontal = 3.dp).size(7.dp).clip(CircleShape)
+                                        .background(if (index == pager.currentPage.coerceAtMost(6)) White else White.copy(alpha = .3f)))
+                                }
+                            }
+                        }
+                        Column(glass(Modifier.fillMaxWidth(), accent, secondary, dock = true).padding(horizontal = 9.dp, vertical = 12.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                                DockButton(Icons.Filled.Phone, "Phone", Color(0xFF0DCE69), dial)
+                                DockButton(Icons.Filled.Message, "Messages", Color(0xFF058CFF), messages)
+                                DockButton(Icons.Filled.Apps, "All apps", secondary, { drawer = true })
+                                DockButton(Icons.Filled.Person, "Contacts", Color(0xFF126BFF), contacts)
+                                DockButton(Icons.Filled.Settings, "Ultra settings", Color(0xFF526587), { settings = true })
+                            }
+                            Row(Modifier.fillMaxWidth().padding(top = 13.dp), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Box(Modifier.weight(1f).height(1.dp).background(White.copy(alpha = .62f)))
+                                Icon(Icons.Filled.DateRange, null, tint = White, modifier = Modifier.size(18.dp))
+                                Text(date, color = White, fontSize = 12.sp, maxLines = 1)
+                                Box(Modifier.weight(1f).height(1.dp).background(White.copy(alpha = .62f)))
+                            }
+                        }
                     }
-                    Spacer(Modifier.height(14.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                        Text("—", color = Muted.copy(alpha = .7f), fontSize = 14.sp)
-                        Text("  $day  ", color = White, fontSize = 12.sp, fontWeight = FontWeight.Medium, letterSpacing = 5.sp)
-                        Text("—", color = Muted.copy(alpha = .7f), fontSize = 14.sp)
-                    }
-                    Spacer(Modifier.height(9.dp))
+                }
+            }
+        }
+    }
+    if (settings) {
+        AlertDialog(
+            onDismissRequest = { settings = false },
+            title = { Text("Ultra settings") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Dual Spectrum", fontWeight = FontWeight.Bold)
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("—", color = Muted.copy(alpha = .7f))
-                        Text("  $month  ", color = Muted, fontSize = 10.sp, letterSpacing = 6.sp)
-                        Text("—", color = Muted.copy(alpha = .7f))
+                        Text("Blue / black-red every 2 seconds", modifier = Modifier.weight(1f))
+                        Switch(checked = cycle, onCheckedChange = onCycle)
                     }
-                    Spacer(Modifier.height(7.dp))
-                    Text(dateNumber, color = White, fontSize = 15.sp, letterSpacing = 5.sp)
-                    Spacer(Modifier.height(10.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                        Text("OPEN APP LIBRARY", color = White.copy(alpha = .82f), fontSize = 9.sp, letterSpacing = 2.sp,
-                            modifier = Modifier.clickable { drawerOpen = true }.padding(8.dp))
-                    }
+                    Text("Animated colours can increase battery use and warmth. The cycle pauses when you leave Home or when battery saver is active.", color = Soft, fontSize = 12.sp)
+                    OutlinedButton(onClick = defaultHome, modifier = Modifier.fillMaxWidth()) { Text("Set default Home app") }
+                    OutlinedButton(onClick = systemSettings, modifier = Modifier.fillMaxWidth()) { Text("Android settings") }
                 }
+            },
+            confirmButton = { TextButton(onClick = { settings = false }) { Text("Done") } }
+        )
+    }
+}
+
+private fun gb(bytes: Long): String = String.format(Locale.getDefault(), "%.1f GB", bytes / 1_000_000_000.0)
+
+private fun glass(modifier: Modifier, accent: Color, secondary: Color, dock: Boolean = false): Modifier =
+    modifier.clip(Glass).background(Brush.linearGradient(listOf(
+        accent.copy(alpha = if (dock) .24f else .16f), Color(0xFF06102C).copy(alpha = .85f),
+        secondary.copy(alpha = if (dock) .36f else .19f))))
+        .border(1.5.dp, Brush.linearGradient(listOf(secondary.copy(alpha = .9f), accent.copy(alpha = .85f), secondary.copy(alpha = .8f))), Glass)
+
+@Composable
+private fun RibbonWallpaper(phase: Float) {
+    Canvas(Modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+        val base = lerp(Color(0xFF02051B), Color(0xFF090003), phase)
+        val edge = lerp(Color(0xFF006DFF), Color(0xFFEE1029), phase)
+        val light = lerp(Color(0xFF00DFFF), Color(0xFFFF5362), phase)
+        val purple = lerp(Color(0xFF7F14FF), Color(0xFF700011), phase)
+        drawRect(Brush.verticalGradient(listOf(base, lerp(Color(0xFF081345), Color(0xFF180005), phase), base)))
+        fun ribbon(start: Offset, end: Offset, c1: Offset, c2: Offset, offset: Float, color: Color) {
+            val band = Path().apply {
+                moveTo(start.x, start.y)
+                cubicTo(c1.x, c1.y, c2.x, c2.y, end.x, end.y)
+                lineTo(end.x + offset, end.y + offset * .2f)
+                cubicTo(c2.x + offset, c2.y + offset * .45f, c1.x + offset, c1.y + offset * .35f, start.x + offset, start.y)
+                close()
             }
-        } else {
-            Column(Modifier.fillMaxSize().padding(top = 58.dp, start = 20.dp, end = 20.dp, bottom = 18.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("ULTRA", color = White, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
-                        Text("APP LIBRARY", color = Muted, fontSize = 22.sp, fontWeight = FontWeight.Light)
-                    }
-                    Text("✕", color = White, fontSize = 24.sp, modifier = Modifier.clickable { drawerOpen = false }.padding(8.dp))
-                }
-                Spacer(Modifier.height(18.dp))
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Color.White.copy(alpha = .16f)).padding(horizontal = 15.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.Search, contentDescription = "Search", tint = White)
-                    Spacer(Modifier.width(10.dp))
-                    BasicTextField(searchText, { searchText = it }, modifier = Modifier.weight(1f), singleLine = true,
-                        textStyle = TextStyle(color = White, fontSize = 15.sp),
-                        decorationBox = { inner -> if (searchText.isEmpty()) Text("Search your apps", color = Muted); inner() })
-                    Text("↵", color = White, modifier = Modifier.clickable { if (searchText.isNotBlank()) onSearch(searchText) }.padding(6.dp))
-                }
-                Spacer(Modifier.height(18.dp))
-                val filtered = apps.filter { it.title.contains(searchText, ignoreCase = true) }
-                LazyVerticalGrid(columns = GridCells.Fixed(4), contentPadding = PaddingValues(bottom = 24.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                    items(filtered) { app -> AppGridTile(app) { onLaunch(app.packageName) } }
-                }
-                if (filtered.isEmpty()) Text("No matching apps", color = Muted, modifier = Modifier.padding(12.dp))
+            drawPath(band, Brush.linearGradient(listOf(color.copy(alpha = .07f), color.copy(alpha = .75f),
+                light.copy(alpha = .9f), color.copy(alpha = .13f)), start = Offset(0f, h), end = Offset(w, 0f)))
+            val seam = Path().apply { moveTo(start.x, start.y); cubicTo(c1.x, c1.y, c2.x, c2.y, end.x, end.y) }
+            drawPath(seam, color.copy(alpha = .13f), style = Stroke(w * .065f))
+            drawPath(seam, color.copy(alpha = .47f), style = Stroke(w * .013f))
+            drawPath(seam, light.copy(alpha = .68f), style = Stroke(w * .0035f))
+        }
+        ribbon(Offset(w*.68f,-h*.06f), Offset(w*.91f,h*1.07f), Offset(-w*.28f,h*.42f),
+            Offset(w*1.22f,h*.49f), w*.21f, edge)
+        ribbon(Offset(w*1.2f,h*.28f), Offset(-w*.2f,h*.96f), Offset(w*.83f,h*.72f),
+            Offset(-w*.32f,h*.72f), w*.26f, light)
+        ribbon(Offset(w*1.16f,h*.64f), Offset(w*.04f,h*1.03f), Offset(-w*.04f,h*.79f),
+            Offset(w*.83f,h*.89f), w*.20f, purple)
+        drawRect(Brush.verticalGradient(listOf(base.copy(alpha = .15f), Color.Transparent, base.copy(alpha = .17f))))
+    }
+}
+
+@Composable
+private fun AppTile(app: LaunchApp, accent: Color, secondary: Color, size: androidx.compose.ui.unit.Dp, click: () -> Unit) {
+    Column(Modifier.fillMaxWidth().clickable(onClick = click).padding(horizontal = 3.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(size).clip(CircleShape)
+            .background(Brush.radialGradient(listOf(Color(0xFF13284D), Night)))
+            .border(2.dp, Brush.linearGradient(listOf(secondary, accent, Color(0xFF2349AA))), CircleShape)
+            .padding(10.dp), contentAlignment = Alignment.Center) {
+            Image(app.icon, contentDescription = app.title, modifier = Modifier.fillMaxSize())
+        }
+        Spacer(Modifier.height(5.dp))
+        Text(app.title, color = White, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun DockButton(icon: ImageVector, label: String, tint: Color, click: () -> Unit) {
+    Box(Modifier.size(45.dp).clip(CircleShape).background(Brush.verticalGradient(listOf(tint, tint.copy(alpha = .55f))))
+        .border(1.dp, Color.White.copy(alpha = .45f), CircleShape).clickable(onClick = click), contentAlignment = Alignment.Center) {
+        Icon(icon, label, tint = White, modifier = Modifier.size(25.dp))
+    }
+}
+
+@Composable
+private fun AppDrawer(apps: List<LaunchApp>, accent: Color, secondary: Color, close: () -> Unit, launch: (LaunchApp) -> Unit) {
+    var search by remember { mutableStateOf("") }
+    val matches = remember(apps, search) { apps.filter { it.title.contains(search, ignoreCase = true) } }
+    Column(Modifier.fillMaxSize().background(Night.copy(alpha = .76f)).systemBarsPadding().padding(18.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("All apps", color = White, fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            IconButton(onClick = close) { Icon(Icons.Filled.Close, "Close app drawer", tint = White) }
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(glass(Modifier.fillMaxWidth(), accent, secondary).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.Search, "Search", tint = accent)
+            Spacer(Modifier.width(9.dp))
+            BasicTextField(search, { search = it }, modifier = Modifier.weight(1f), singleLine = true,
+                textStyle = TextStyle(color = White, fontSize = 16.sp),
+                cursorBrush = SolidColor(accent),
+                decorationBox = { inner -> Box { if (search.isEmpty()) Text("Search apps", color = Soft); inner() } })
+            if (search.isNotEmpty()) IconButton(onClick = { search = "" }) { Icon(Icons.Filled.Close, "Clear search", tint = White) }
+        }
+        Spacer(Modifier.height(18.dp))
+        if (matches.isEmpty()) Text(if (apps.isEmpty()) "Loading apps…" else "No matching apps", color = Soft)
+        LazyVerticalGrid(GridCells.Fixed(4), modifier = Modifier.weight(1f), contentPadding = PaddingValues(bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            items(matches, key = { it.component.flattenToString() }) { app ->
+                AppTile(app, accent, secondary, 59.dp, { close(); launch(app) })
             }
         }
-    }
-}
-
-@Composable
-private fun MetricPanel(title: String, value: String, fraction: Float, modifier: Modifier = Modifier) {
-    Column(modifier.clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = .07f)).padding(horizontal = 10.dp, vertical = 9.dp)) {
-        Text(title, color = White.copy(alpha = .9f), fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp, maxLines = 1)
-        Spacer(Modifier.height(8.dp))
-        Box(Modifier.fillMaxWidth().height(2.dp).background(Color.White.copy(alpha = .3f))) {
-            Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).height(2.dp).background(White))
-        }
-        Spacer(Modifier.height(9.dp))
-        Text(value, color = White, fontSize = 19.sp, fontWeight = FontWeight.Light)
-    }
-}
-
-@Composable
-private fun WeatherPanel() {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Brush.horizontalGradient(listOf(Color.White.copy(alpha = .24f), Color(0xFFB6B6FF).copy(alpha = .18f))))
-        .padding(horizontal = 16.dp, vertical = 15.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text("WEATHER", color = White, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-            Spacer(Modifier.height(7.dp))
-            Text("Your local forecast", color = White, fontSize = 19.sp, fontWeight = FontWeight.Light)
-            Text("Open your weather app for live conditions", color = Muted, fontSize = 10.sp)
-        }
-        Icon(Icons.Filled.Cloud, contentDescription = "Weather", tint = White, modifier = Modifier.size(44.dp))
-    }
-}
-
-@Composable
-private fun DockIcon(app: LaunchApp, onClick: () -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onClick() }.padding(horizontal = 2.dp)) {
-        Box(Modifier.size(50.dp).clip(CircleShape).background(Brush.linearGradient(listOf(Color.White.copy(alpha = .38f), Color(0xFFB9C7FF).copy(alpha = .16f)))).padding(8.dp),
-            contentAlignment = Alignment.Center) {
-            Image(app.icon.asImageBitmap(), contentDescription = app.title, modifier = Modifier.fillMaxSize())
-        }
-    }
-}
-
-@Composable
-private fun AppGridTile(app: LaunchApp, onClick: () -> Unit) {
-    Column(Modifier.fillMaxWidth().clickable { onClick() }, horizontalAlignment = Alignment.CenterHorizontally) {
-        Image(app.icon.asImageBitmap(), contentDescription = app.title, modifier = Modifier.size(50.dp))
-        Spacer(Modifier.height(6.dp))
-        Text(app.title, color = White, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
