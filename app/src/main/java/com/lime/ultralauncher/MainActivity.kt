@@ -1,20 +1,25 @@
 package com.lime.ultralauncher
 
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.Drawable
 import android.os.Bundle
+import android.os.Environment
+import android.os.StatFs
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,7 +28,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -38,15 +42,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
-import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Smartphone
-import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -54,11 +54,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -67,30 +68,40 @@ import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
-private val Ink = Color(0xFF080D19)
-private val Mint = Color(0xFF8CF5D2)
-private val Lavender = Color(0xFFB8A5FF)
-private val SoftWhite = Color(0xFFF4F5FF)
+private val White = Color(0xFFF8F7FF)
+private val Muted = Color(0xFFD9D8F2)
+private val Cyan = Color(0xFF54EFFF)
+private val Blue = Color(0xFF2458FF)
+private val Violet = Color(0xFF8D36E8)
 
-data class LaunchApp(val title: String, val packageName: String)
+data class LaunchApp(val title: String, val packageName: String, val icon: Bitmap)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.statusBarColor = android.graphics.Color.TRANSPARENT
-        window.navigationBarColor = android.graphics.Color.rgb(8, 13, 25)
-        window.decorView.systemUiVisibility =
-            (window.decorView.systemUiVisibility
-                or android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                or android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN)
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = (
+            android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+            android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+            android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        )
         val apps = loadLaunchableApps()
+        val battery = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val level = battery?.getIntExtra("level", -1) ?: -1
+        val scale = battery?.getIntExtra("scale", 100) ?: 100
+        val batteryPercent = if (level >= 0 && scale > 0) (level * 100f / scale).roundToInt() else 0
+        val stat = StatFs(Environment.getDataDirectory().path)
+        val availableGb = stat.availableBytes / (1024.0 * 1024.0 * 1024.0)
         setContent {
             UltraLauncher(
                 apps = apps,
-                onLaunch = { packageName ->
-                    packageManager.getLaunchIntentForPackage(packageName)?.let { startActivity(it) }
-                },
+                batteryPercent = batteryPercent,
+                availableStorage = String.format(Locale.getDefault(), "%.1f GB", availableGb),
+                onLaunch = { pkg -> packageManager.getLaunchIntentForPackage(pkg)?.let { startActivity(it) } },
                 onSearch = { query ->
                     val intent = Intent(Intent.ACTION_WEB_SEARCH).putExtra("query", query)
                     try { startActivity(intent) } catch (_: Exception) {
@@ -108,234 +119,182 @@ class MainActivity : ComponentActivity() {
             .mapNotNull { info ->
                 val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
                 if (pkg == packageName) return@mapNotNull null
-                LaunchApp(info.loadLabel(packageManager).toString(), pkg)
+                val drawable = try { packageManager.getApplicationIcon(pkg) } catch (_: Exception) { null }
+                    ?: return@mapNotNull null
+                LaunchApp(info.loadLabel(packageManager).toString(), pkg, drawable.toBitmap())
             }
             .distinctBy { it.packageName }
             .sortedBy { it.title.lowercase(Locale.getDefault()) }
+    }
+
+    private fun Drawable.toBitmap(): Bitmap {
+        val bitmap = Bitmap.createBitmap(144, 144, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        setBounds(0, 0, canvas.width, canvas.height)
+        draw(canvas)
+        return bitmap
     }
 }
 
 @Composable
 private fun UltraLauncher(
     apps: List<LaunchApp>,
+    batteryPercent: Int,
+    availableStorage: String,
     onLaunch: (String) -> Unit,
     onSearch: (String) -> Unit
 ) {
     var drawerOpen by remember { mutableStateOf(false) }
     var searchText by remember { mutableStateOf("") }
-    var warningVisible by remember { mutableStateOf(true) }
     val clock by produceState(initialValue = Date()) {
-        while (true) { value = Date(); delay(30_000) }
+        while (true) { value = Date(); delay(1000) }
     }
-    val time = remember(clock) { SimpleDateFormat("h:mm", Locale.getDefault()).format(clock) }
-    val date = remember(clock) { SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(clock) }
-    val transition = rememberInfiniteTransition(label = "aurora")
-    val drift by transition.animateFloat(
-        initialValue = 0f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(9000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "background-drift"
-    )
-    val visibleApps = apps.take(6)
-
+    val time = remember(clock) { SimpleDateFormat("HH:mm", Locale.getDefault()).format(clock) }
+    val day = remember(clock) { SimpleDateFormat("EEE", Locale.getDefault()).format(clock).uppercase(Locale.getDefault()) }
+    val month = remember(clock) { SimpleDateFormat("MMM", Locale.getDefault()).format(clock).uppercase(Locale.getDefault()) }
+    val dateNumber = remember(clock) { SimpleDateFormat("dd", Locale.getDefault()).format(clock) }
+    val motion = rememberInfiniteTransition(label = "wallpaper-motion")
+    val drift by motion.animateFloat(0f, 1f, infiniteRepeatable(tween(12000, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "drift")
     BackHandler(enabled = drawerOpen) { drawerOpen = false }
 
-    Box(
-        modifier = Modifier.fillMaxSize().background(
-            Brush.linearGradient(
-                colors = listOf(
-                    Color(0xFF09111F),
-                    Color(0xFF17233C).copy(alpha = 0.96f),
-                    Color(0xFF201A3B),
-                    Color(0xFF091923)
-                ),
-                start = androidx.compose.ui.geometry.Offset(0f, drift * 1200f),
-                end = androidx.compose.ui.geometry.Offset(1000f, 1500f)
-            )
+    Box(Modifier.fillMaxSize().background(
+        Brush.linearGradient(
+            0.0f to Color(0xFF180052),
+            0.28f to Color(0xFF1735D8),
+            0.58f to Color(0xFF00CBEA),
+            0.82f to Color(0xFF1745E9),
+            1.0f to Color(0xFF31006C)
         )
-    ) {
-        AuroraGlow(Modifier.align(Alignment.TopEnd).padding(top = 65.dp, end = 8.dp), Lavender, 0.22f)
-        AuroraGlow(Modifier.align(Alignment.BottomStart).padding(start = 4.dp, bottom = 70.dp), Mint, 0.16f)
+    )) {
+        Box(Modifier.align(Alignment.TopEnd).padding(top = (80 + drift * 35).dp).size(360.dp)
+            .background(Brush.radialGradient(listOf(Color(0xFF4D18FF).copy(alpha = .92f), Color.Transparent)), CircleShape))
+        Box(Modifier.align(Alignment.CenterStart).padding(start = (-170).dp).size(420.dp)
+            .background(Brush.radialGradient(listOf(Cyan.copy(alpha = .9f), Color.Transparent)), CircleShape))
+        Box(Modifier.align(Alignment.BottomEnd).padding(end = (-100).dp, bottom = 40.dp).size(430.dp)
+            .background(Brush.radialGradient(listOf(Color(0xFF006EFF).copy(alpha = .9f), Color.Transparent)), CircleShape))
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF14002D).copy(alpha = .30f), Color.Transparent, Color(0xFF130044).copy(alpha = .34f)))))
 
         if (!drawerOpen) {
             Column(
-                modifier = Modifier.fillMaxSize().padding(start = 22.dp, end = 22.dp, top = 58.dp, bottom = 22.dp),
+                Modifier.fillMaxSize().padding(start = 22.dp, end = 22.dp, top = 58.dp, bottom = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                Column {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(9.dp).background(Mint, CircleShape))
-                        Spacer(Modifier.width(9.dp))
-                        Text("ULTRA  /  HOME", color = Mint, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                        Spacer(Modifier.weight(1f))
-                        Text("✦", color = Lavender, fontSize = 22.sp)
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(time, color = White, fontSize = 72.sp, fontWeight = FontWeight.ExtraLight, letterSpacing = (-3).sp,
+                        style = TextStyle(brush = Brush.horizontalGradient(listOf(Color(0xFF318CFF), Color(0xFFF0C9FF)))))
+                    Spacer(Modifier.height(18.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        MetricPanel("POWER RESERVE", "$batteryPercent%", batteryPercent / 100f, Modifier.weight(1f))
+                        MetricPanel("INT. STORAGE USE", availableStorage, .68f, Modifier.weight(1f))
                     }
-                    Spacer(Modifier.height(30.dp))
-                    Text("Your space.", color = SoftWhite, fontSize = 25.sp, fontWeight = FontWeight.Medium)
-                    Text(time, color = SoftWhite, fontSize = 76.sp, fontWeight = FontWeight.Light, letterSpacing = (-4).sp)
-                    Text(date.uppercase(Locale.getDefault()), color = Color.White.copy(alpha = 0.62f), fontSize = 11.sp, letterSpacing = 2.sp)
-                    Spacer(Modifier.height(25.dp))
-                    SearchBar(
-                        value = searchText,
-                        onValueChange = { searchText = it },
-                        onSearch = { if (searchText.isNotBlank()) onSearch(searchText) }
-                    )
-                    Spacer(Modifier.height(30.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("FAVOURITES", color = Color.White.copy(alpha = 0.72f), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                        Spacer(Modifier.weight(1f))
-                        Text("ALL APPS  ↗", color = Mint, fontSize = 10.sp, fontWeight = FontWeight.Bold,
-                            modifier = Modifier.clickable { drawerOpen = true }.padding(6.dp))
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(3),
-                        modifier = Modifier.height(210.dp),
-                        contentPadding = PaddingValues(bottom = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        items(visibleApps) { app -> AppTile(app) { onLaunch(app.packageName) } }
-                    }
-                    if (apps.isEmpty()) {
-                        Text("Your installed apps will appear here.", color = Color.White.copy(alpha = 0.65f), fontSize = 13.sp)
-                    }
+                    Spacer(Modifier.height(28.dp))
+                    WeatherPanel()
                 }
 
-                Column {
-                    AnimatedVisibility(visible = warningVisible) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp))
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("ⓘ", color = Mint, fontSize = 18.sp)
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text("A quick device note", color = SoftWhite, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                Text("Long use of animations may use more battery and make your phone warm. This is only a warning.", color = Color.White.copy(alpha = 0.65f), fontSize = 10.sp, lineHeight = 14.sp)
-                            }
-                            Text("×", color = Color.White.copy(alpha = 0.7f), fontSize = 20.sp,
-                                modifier = Modifier.clickable { warningVisible = false }.padding(start = 8.dp))
-                        }
-                        Spacer(Modifier.height(16.dp))
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 170.dp, topEnd = 170.dp))
+                        .background(Brush.verticalGradient(listOf(Color(0xFFB04DDB).copy(alpha = .34f), Color(0xFF42108A).copy(alpha = .58f))))
+                        .padding(start = 14.dp, end = 14.dp, top = 20.dp, bottom = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    val dockApps = apps.take(5)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                        dockApps.take(5).forEach { app -> DockIcon(app) { onLaunch(app.packageName) } }
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth().background(Color.White.copy(alpha = 0.10f), RoundedCornerShape(26.dp)).padding(vertical = 15.dp, horizontal = 22.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        DockItem(Icons.Filled.Smartphone, "Phone") { launchFirstMatching(apps, listOf("phone", "dialer"), onLaunch) }
-                        DockItem(Icons.Filled.Sms, "Messages") { launchFirstMatching(apps, listOf("message", "sms"), onLaunch) }
-                        DockItem(Icons.Filled.CameraAlt, "Camera") { launchFirstMatching(apps, listOf("camera"), onLaunch) }
-                        DockItem(Icons.Filled.Apps, "Apps", highlighted = true) { drawerOpen = true }
+                    Spacer(Modifier.height(14.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                        Text("—", color = Muted.copy(alpha = .7f), fontSize = 14.sp)
+                        Text("  $day  ", color = White, fontSize = 12.sp, fontWeight = FontWeight.Medium, letterSpacing = 5.sp)
+                        Text("—", color = Muted.copy(alpha = .7f), fontSize = 14.sp)
+                    }
+                    Spacer(Modifier.height(9.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("—", color = Muted.copy(alpha = .7f))
+                        Text("  $month  ", color = Muted, fontSize = 10.sp, letterSpacing = 6.sp)
+                        Text("—", color = Muted.copy(alpha = .7f))
+                    }
+                    Spacer(Modifier.height(7.dp))
+                    Text(dateNumber, color = White, fontSize = 15.sp, letterSpacing = 5.sp)
+                    Spacer(Modifier.height(10.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                        Text("OPEN APP LIBRARY", color = White.copy(alpha = .82f), fontSize = 9.sp, letterSpacing = 2.sp,
+                            modifier = Modifier.clickable { drawerOpen = true }.padding(8.dp))
                     }
                 }
             }
         } else {
-            Column(Modifier.fillMaxSize().padding(top = 58.dp, start = 22.dp, end = 22.dp, bottom = 20.dp)) {
+            Column(Modifier.fillMaxSize().padding(top = 58.dp, start = 20.dp, end = 20.dp, bottom = 18.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column {
-                        Text("APP LIBRARY", color = Mint, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                        Text("Everything in one place", color = SoftWhite, fontSize = 24.sp, fontWeight = FontWeight.Medium)
+                    Column(Modifier.weight(1f)) {
+                        Text("ULTRA", color = White, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
+                        Text("APP LIBRARY", color = Muted, fontSize = 22.sp, fontWeight = FontWeight.Light)
                     }
-                    Spacer(Modifier.weight(1f))
-                    Text("✕", color = SoftWhite, fontSize = 22.sp, modifier = Modifier.clickable { drawerOpen = false }.padding(8.dp))
+                    Text("✕", color = White, fontSize = 24.sp, modifier = Modifier.clickable { drawerOpen = false }.padding(8.dp))
                 }
-                Spacer(Modifier.height(20.dp))
-                SearchBar(searchText, { searchText = it }, { if (searchText.isNotBlank()) onSearch(searchText) })
+                Spacer(Modifier.height(18.dp))
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Color.White.copy(alpha = .16f)).padding(horizontal = 15.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Search, contentDescription = "Search", tint = White)
+                    Spacer(Modifier.width(10.dp))
+                    BasicTextField(searchText, { searchText = it }, modifier = Modifier.weight(1f), singleLine = true,
+                        textStyle = TextStyle(color = White, fontSize = 15.sp),
+                        decorationBox = { inner -> if (searchText.isEmpty()) Text("Search your apps", color = Muted); inner() })
+                    Text("↵", color = White, modifier = Modifier.clickable { if (searchText.isNotBlank()) onSearch(searchText) }.padding(6.dp))
+                }
                 Spacer(Modifier.height(18.dp))
                 val filtered = apps.filter { it.title.contains(searchText, ignoreCase = true) }
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(4),
-                    contentPadding = PaddingValues(bottom = 24.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(18.dp)
-                ) {
-                    items(filtered) { app -> AppTile(app, compact = true) { onLaunch(app.packageName) } }
+                LazyVerticalGrid(columns = GridCells.Fixed(4), contentPadding = PaddingValues(bottom = 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                    items(filtered) { app -> AppGridTile(app) { onLaunch(app.packageName) } }
                 }
-                if (filtered.isEmpty()) Text("No matching apps", color = Color.White.copy(alpha = 0.7f), modifier = Modifier.padding(12.dp))
+                if (filtered.isEmpty()) Text("No matching apps", color = Muted, modifier = Modifier.padding(12.dp))
             }
         }
     }
 }
 
 @Composable
-private fun AuroraGlow(modifier: Modifier, color: Color, strength: Float) {
-    val transition = rememberInfiniteTransition(label = "glow")
-    val scale by transition.animateFloat(
-        initialValue = 0.88f, targetValue = 1.12f,
-        animationSpec = infiniteRepeatable(tween(7000), RepeatMode.Reverse),
-        label = "glow-scale"
-    )
-    Box(modifier.size(210.dp).scale(scale).background(
-        Brush.radialGradient(listOf(color.copy(alpha = strength), Color.Transparent)),
-        CircleShape
-    ))
-}
-
-@Composable
-private fun SearchBar(value: String, onValueChange: (String) -> Unit, onSearch: () -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().background(Color.White.copy(alpha = 0.10f), RoundedCornerShape(18.dp))
-            .clickable { if (value.isNotBlank()) onSearch() }.padding(horizontal = 16.dp, vertical = 15.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(Icons.Filled.Search, contentDescription = "Search", tint = Mint, modifier = Modifier.size(20.dp))
-        Spacer(Modifier.width(10.dp))
-        BasicTextField(
-            value = value, onValueChange = onValueChange,
-            singleLine = true,
-            textStyle = androidx.compose.ui.text.TextStyle(color = SoftWhite, fontSize = 14.sp),
-            modifier = Modifier.weight(1f),
-            decorationBox = { inner ->
-                if (value.isEmpty()) Text("Search apps or the web", color = Color.White.copy(alpha = 0.48f), fontSize = 14.sp)
-                inner()
-            }
-        )
-        Text("↵", color = Mint, fontSize = 18.sp, modifier = Modifier.clickable { if (value.isNotBlank()) onSearch() }.padding(start = 8.dp))
-    }
-}
-
-@Composable
-private fun AppTile(app: LaunchApp, compact: Boolean = false, onClick: () -> Unit) {
-    val pressedScale by animateFloatAsState(targetValue = 1f, animationSpec = tween(180), label = "tile-scale")
-    Column(
-        modifier = Modifier.fillMaxWidth().scale(pressedScale).clickable { onClick() }.padding(vertical = 2.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        val colors = listOf(Color(0xFF5C77A8), Color(0xFF6572A8), Color(0xFF4D8B83), Color(0xFF806AA7))
-        val tint = colors[(app.title.hashCode().and(Int.MAX_VALUE)) % colors.size]
-        Box(
-            modifier = Modifier.size(if (compact) 48.dp else 56.dp)
-                .background(Brush.linearGradient(listOf(tint.copy(alpha = 0.95f), tint.copy(alpha = 0.48f))), RoundedCornerShape(19.dp)),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(app.title.take(1).uppercase(), color = Color.White, fontSize = if (compact) 19.sp else 23.sp, fontWeight = FontWeight.SemiBold)
+private fun MetricPanel(title: String, value: String, fraction: Float, modifier: Modifier = Modifier) {
+    Column(modifier.clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = .07f)).padding(horizontal = 10.dp, vertical = 9.dp)) {
+        Text(title, color = White.copy(alpha = .9f), fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp, maxLines = 1)
+        Spacer(Modifier.height(8.dp))
+        Box(Modifier.fillMaxWidth().height(2.dp).background(Color.White.copy(alpha = .3f))) {
+            Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).height(2.dp).background(White))
         }
-        Spacer(Modifier.height(7.dp))
-        Text(app.title, color = Color.White.copy(alpha = 0.9f), fontSize = if (compact) 10.sp else 11.sp,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(9.dp))
+        Text(value, color = White, fontSize = 19.sp, fontWeight = FontWeight.Light)
     }
 }
 
 @Composable
-private fun DockItem(icon: ImageVector, label: String, highlighted: Boolean = false, onClick: () -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onClick() }.padding(horizontal = 4.dp)) {
-        Box(
-            Modifier.size(42.dp).background(
-                if (highlighted) Mint.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.07f),
-                RoundedCornerShape(15.dp)
-            ),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(icon, contentDescription = label, tint = if (highlighted) Mint else SoftWhite, modifier = Modifier.size(21.dp))
+private fun WeatherPanel() {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Brush.horizontalGradient(listOf(Color.White.copy(alpha = .24f), Color(0xFFB6B6FF).copy(alpha = .18f))))
+        .padding(horizontal = 16.dp, vertical = 15.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("WEATHER", color = White, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+            Spacer(Modifier.height(7.dp))
+            Text("Your local forecast", color = White, fontSize = 19.sp, fontWeight = FontWeight.Light)
+            Text("Open your weather app for live conditions", color = Muted, fontSize = 10.sp)
         }
-        Spacer(Modifier.height(5.dp))
-        Text(label, color = Color.White.copy(alpha = 0.72f), fontSize = 9.sp)
+        Icon(Icons.Filled.Cloud, contentDescription = "Weather", tint = White, modifier = Modifier.size(44.dp))
     }
 }
 
-private fun launchFirstMatching(apps: List<LaunchApp>, keywords: List<String>, launch: (String) -> Unit) {
-    apps.firstOrNull { app -> keywords.any { key -> app.title.contains(key, ignoreCase = true) } }
-        ?.let { launch(it.packageName) }
+@Composable
+private fun DockIcon(app: LaunchApp, onClick: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { onClick() }.padding(horizontal = 2.dp)) {
+        Box(Modifier.size(50.dp).clip(CircleShape).background(Brush.linearGradient(listOf(Color.White.copy(alpha = .38f), Color(0xFFB9C7FF).copy(alpha = .16f)))).padding(8.dp),
+            contentAlignment = Alignment.Center) {
+            Image(app.icon.asImageBitmap(), contentDescription = app.title, modifier = Modifier.fillMaxSize())
+        }
+    }
+}
+
+@Composable
+private fun AppGridTile(app: LaunchApp, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().clickable { onClick() }, horizontalAlignment = Alignment.CenterHorizontally) {
+        Image(app.icon.asImageBitmap(), contentDescription = app.title, modifier = Modifier.size(50.dp))
+        Spacer(Modifier.height(6.dp))
+        Text(app.title, color = White, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
 }
