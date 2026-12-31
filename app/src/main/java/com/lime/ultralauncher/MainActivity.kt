@@ -223,6 +223,7 @@ private fun Launcher(
                         }
                 ) {
                     val compact = maxHeight < 650.dp
+                    val availableWidth = maxWidth
                     val iconSize = if (compact) 55.dp else 68.dp
                     val pages = remember(ordered) { ordered.chunked(8) }
                     val pager = rememberPagerState(pageCount = { pages.size.coerceAtLeast(1) })
@@ -232,7 +233,7 @@ private fun Launcher(
                                 Column(Modifier.weight(1f)) {
                                     Row(verticalAlignment = Alignment.Bottom) {
                                         Text(clock, style = TextStyle(brush = Brush.horizontalGradient(listOf(accent, secondary)),
-                                            fontSize = if (maxWidth < 340.dp) 49.sp else 60.sp,
+                                            fontSize = if (availableWidth < 340.dp) 49.sp else 60.sp,
                                             fontWeight = FontWeight.Bold, letterSpacing = (-3).sp), maxLines = 1)
                                         Text(meridiem, color = secondary, fontSize = 15.sp, fontWeight = FontWeight.Bold,
                                             modifier = Modifier.padding(start = 3.dp, bottom = 9.dp))
