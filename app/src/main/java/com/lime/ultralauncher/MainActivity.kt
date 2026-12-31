@@ -240,7 +240,7 @@ private fun Launcher(
                                     }
                                     Text(date, color = White, fontSize = if (compact) 14.sp else 17.sp, fontWeight = FontWeight.Medium)
                                 }
-                                Column(glass(Modifier.width(if (maxWidth < 340.dp) 88.dp else 104.dp), accent, secondary)
+                                Column(glass(Modifier.width(if (availableWidth < 340.dp) 88.dp else 104.dp), accent, secondary)
                                     .padding(vertical = 13.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                     Icon(Icons.Filled.BatteryFull, "Battery", tint = Color(0xFF43F598), modifier = Modifier.size(32.dp))
                                     Text(stats.battery?.let { "$it%" } ?: "—", color = White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
