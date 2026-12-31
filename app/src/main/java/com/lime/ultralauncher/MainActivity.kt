@@ -1,6 +1,9 @@
 package com.lime.ultralauncher
 
+import android.Manifest
 import android.app.WallpaperManager
+import android.hardware.camera2.CameraManager
+import android.content.pm.PackageManager
 import android.app.role.RoleManager
 import android.content.ComponentName
 import android.content.Context
@@ -42,6 +45,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -76,6 +80,8 @@ private data class PhoneStats(val battery: Int?, val used: Long?, val total: Lon
 class MainActivity : ComponentActivity() {
     private var foreground by mutableStateOf(false)
     private var resumeCount by mutableStateOf(0)
+    private var torchOn by mutableStateOf(false)
+    private val torchPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) setTorch(true) }
     private val homeRoleRequest = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { }
     private val wallpaperPicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
@@ -126,7 +132,12 @@ class MainActivity : ComponentActivity() {
                     weather = { safeStart(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=local+weather"))) },
                     defaultHome = { requestHome() },
                     systemSettings = { safeStart(Intent(Settings.ACTION_SETTINGS)) },
-                    pickWallpaper = { wallpaperPicker.launch("image/*") }
+                    pickWallpaper = { wallpaperPicker.launch("image/*") },
+                    torchOn = torchOn,
+                    toggleTorch = { if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) setTorch(!torchOn) else torchPermission.launch(Manifest.permission.CAMERA) },
+                    openWifi = { safeStart(Intent(Settings.Panel.ACTION_WIFI)) },
+                    openBluetooth = { safeStart(Intent(Settings.Panel.ACTION_BLUETOOTH)) },
+                    openDisplay = { safeStart(Intent(Settings.ACTION_DISPLAY_SETTINGS)) }
                 )
             }
             LaunchedEffect(foreground) {
@@ -139,7 +150,17 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onResume() { super.onResume(); resumeCount++; foreground = true }
-    override fun onPause() { foreground = false; super.onPause() }
+    override fun onPause() { if (torchOn) setTorch(false); foreground = false; super.onPause() }
+
+    private fun setTorch(enabled: Boolean) {
+        runCatching {
+            val manager = getSystemService(CameraManager::class.java)
+            val cameraId = manager.cameraIdList.firstOrNull { manager.getCameraCharacteristics(it).get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true }
+                ?: error("No flashlight found")
+            manager.setTorchMode(cameraId, enabled)
+            torchOn = enabled
+        }.onFailure { Toast.makeText(this, "Could not control flashlight", Toast.LENGTH_SHORT).show(); torchOn = false }
+    }
 
     private fun requestHome() {
         try {
@@ -200,14 +221,18 @@ private fun Launcher(
     apps: List<LaunchApp>, stats: PhoneStats, active: Boolean, cycle: Boolean,
     onCycle: (Boolean) -> Unit, launch: (LaunchApp) -> Unit,
     dial: () -> Unit, messages: () -> Unit, contacts: () -> Unit, weather: () -> Unit,
-    defaultHome: () -> Unit, systemSettings: () -> Unit, pickWallpaper: () -> Unit
+    defaultHome: () -> Unit, systemSettings: () -> Unit, pickWallpaper: () -> Unit,
+    torchOn: Boolean, toggleTorch: () -> Unit, openWifi: () -> Unit, openBluetooth: () -> Unit, openDisplay: () -> Unit
 ) {
     var drawer by remember { mutableStateOf(false) }
     var settings by remember { mutableStateOf(false) }
+    var controlCentre by remember { mutableStateOf(false) }
+    var editControls by remember { mutableStateOf(false) }
+    var visibleControls by remember { mutableStateOf(setOf("torch", "wifi", "bluetooth", "display", "settings")) }
     var red by remember { mutableStateOf(false) }
-    LaunchedEffect(active, cycle, drawer, settings) {
+    LaunchedEffect(active, cycle) {
         red = false
-        if (active && cycle && !drawer && !settings) {
+        if (active && cycle) {
             while (true) { delay(2000); red = !red }
         }
     }
@@ -228,6 +253,7 @@ private fun Launcher(
         val chosen = preferred.mapNotNull { pkg -> apps.firstOrNull { it.component.packageName == pkg } }
         (chosen + apps).distinctBy { it.component }
     }
+    BackHandler(enabled = controlCentre) { controlCentre = false }
     BackHandler(enabled = drawer) { drawer = false }
     Box(Modifier.fillMaxSize().background(Night)) {
         Box(Modifier.fillMaxSize().pointerInput(pickWallpaper) { detectTapGestures(onLongPress = { pickWallpaper() }) }) {
@@ -333,6 +359,19 @@ private fun Launcher(
                 }
             }
         }
+        Box(Modifier.fillMaxWidth().height(52.dp).align(Alignment.TopCenter).pointerInput(Unit) {
+            var drag = 0f
+            detectVerticalDragGestures(onDragStart = { drag = 0f }, onVerticalDrag = { _, amount -> drag += amount },
+                onDragEnd = { if (drag > 45.dp.toPx()) controlCentre = true })
+        })
+        if (controlCentre) {
+            ControlCentre(
+                accent = accent, secondary = secondary, torchOn = torchOn, toggleTorch = toggleTorch,
+                openWifi = openWifi, openBluetooth = openBluetooth, openDisplay = openDisplay,
+                close = { controlCentre = false }, edit = editControls, onEdit = { editControls = !editControls },
+                visible = visibleControls, onVisible = { id, show -> visibleControls = if (show) visibleControls + id else visibleControls - id }
+            )
+        }
         SideNeonGlow(phase)
     }
 
@@ -359,14 +398,91 @@ private fun Launcher(
 
 @Composable
 private fun SideNeonGlow(phase: Float) {
+    val edge = lerp(Color(0xFF00DFFF), Color(0xFFFF173D), phase)
+    Canvas(Modifier.fillMaxSize().blur(24.dp)) {
+        val x1 = 2.dp.toPx()
+        val x2 = size.width - 2.dp.toPx()
+        drawLine(edge.copy(alpha = .95f), Offset(x1, 0f), Offset(x1, size.height), strokeWidth = 34.dp.toPx())
+        drawLine(edge.copy(alpha = .95f), Offset(x2, 0f), Offset(x2, size.height), strokeWidth = 34.dp.toPx())
+    }
     Canvas(Modifier.fillMaxSize()) {
-        val edge = lerp(Color(0xFF00CFFF), Color(0xFFFF243F), phase)
-        val width = size.width * .12f
-        drawRect(Brush.horizontalGradient(listOf(edge.copy(alpha = .72f), edge.copy(alpha = .28f), Color.Transparent)), size = androidx.compose.ui.geometry.Size(width, size.height))
-        drawRect(Brush.horizontalGradient(listOf(Color.Transparent, edge.copy(alpha = .28f), edge.copy(alpha = .72f))),
-            topLeft = Offset(size.width - width, 0f), size = androidx.compose.ui.geometry.Size(width, size.height))
-        drawLine(edge, Offset(3f, 0f), Offset(3f, size.height), strokeWidth = 5.dp.toPx())
-        drawLine(edge, Offset(size.width - 3f, 0f), Offset(size.width - 3f, size.height), strokeWidth = 5.dp.toPx())
+        val x1 = 2.dp.toPx()
+        val x2 = size.width - 2.dp.toPx()
+        drawLine(edge.copy(alpha = .28f), Offset(x1, 0f), Offset(x1, size.height), strokeWidth = 15.dp.toPx())
+        drawLine(edge.copy(alpha = .28f), Offset(x2, 0f), Offset(x2, size.height), strokeWidth = 15.dp.toPx())
+        drawLine(edge, Offset(x1, 0f), Offset(x1, size.height), strokeWidth = 3.dp.toPx())
+        drawLine(edge, Offset(x2, 0f), Offset(x2, size.height), strokeWidth = 3.dp.toPx())
+        drawLine(Color.White.copy(alpha = .85f), Offset(x1, size.height * .08f), Offset(x1, size.height * .92f), strokeWidth = 1.dp.toPx())
+        drawLine(Color.White.copy(alpha = .85f), Offset(x2, size.height * .08f), Offset(x2, size.height * .92f), strokeWidth = 1.dp.toPx())
+    }
+}
+
+@Composable
+private fun ControlCentre(
+    accent: Color, secondary: Color, torchOn: Boolean, toggleTorch: () -> Unit,
+    openWifi: () -> Unit, openBluetooth: () -> Unit, openDisplay: () -> Unit,
+    close: () -> Unit, edit: Boolean, onEdit: () -> Unit,
+    visible: Set<String>, onVisible: (String, Boolean) -> Unit
+) {
+    val options = listOf("torch" to "Torch", "wifi" to "Wi-Fi", "bluetooth" to "Bluetooth", "display" to "Display", "settings" to "Settings")
+    Column(
+        Modifier.fillMaxSize().background(Color(0xF5080D20)).systemBarsPadding().padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("CONTROL CENTRE", color = accent, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 2.sp)
+                Text("Quick controls", color = White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+            }
+            TextButton(onClick = onEdit) { Text(if (edit) "Done" else "Edit", color = accent) }
+            IconButton(onClick = close) { Icon(Icons.Filled.Close, "Close", tint = White) }
+        }
+        if (edit) {
+            Text("Choose which controls appear", color = Soft, fontSize = 13.sp)
+            options.forEach { (id, label) ->
+                Row(Modifier.fillMaxWidth().clickable { onVisible(id, id !in visible) }.padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(label, color = White, modifier = Modifier.weight(1f))
+                    Checkbox(checked = id in visible, onCheckedChange = { onVisible(id, it) })
+                }
+            }
+        } else {
+            val tiles = options.filter { it.first in visible }
+            tiles.chunked(2).forEach { pair ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    pair.forEach { (id, label) ->
+                        val active = id == "torch" && torchOn
+                        val click: () -> Unit = when (id) {
+                            "torch" -> toggleTorch
+                            "wifi" -> openWifi
+                            "bluetooth" -> openBluetooth
+                            "display" -> openDisplay
+                            else -> ({ close() })
+                        }
+                        Column(
+                            Modifier.weight(1f).height(104.dp).clip(RoundedCornerShape(22.dp))
+                                .background(if (active) accent.copy(alpha = .26f) else Color(0xFF18223C))
+                                .border(1.dp, if (active) accent else secondary.copy(alpha = .6f), RoundedCornerShape(22.dp))
+                                .clickable(onClick = click).padding(15.dp),
+                            verticalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Icon(when (id) {
+                                "torch" -> Icons.Filled.FlashlightOn
+                                "wifi" -> Icons.Filled.Wifi
+                                "bluetooth" -> Icons.Filled.Bluetooth
+                                "display" -> Icons.Filled.Brightness6
+                                else -> Icons.Filled.Settings
+                            }, null, tint = if (active) accent else White, modifier = Modifier.size(27.dp))
+                            Text(if (id == "torch" && torchOn) "Torch On" else label, color = White, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+            Text("Swipe down from the top edge to open • Edit to customise", color = Soft, fontSize = 12.sp)
+        }
+        Spacer(Modifier.weight(1f))
+        Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(White.copy(alpha = .65f)))
     }
 }
 
