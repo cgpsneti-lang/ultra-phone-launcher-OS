@@ -89,6 +89,15 @@ class MainActivity : ComponentActivity() {
             android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
             android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
         )
+        val homeRole = getSystemService(android.app.role.RoleManager::class.java)
+        val homeRoleRequest = registerForActivityResult(
+            androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+        ) { }
+        if (homeRole != null &&
+            homeRole.isRoleAvailable(android.app.role.RoleManager.ROLE_HOME) &&
+            !homeRole.isRoleHeld(android.app.role.RoleManager.ROLE_HOME)) {
+            homeRoleRequest.launch(homeRole.createRequestRoleIntent(android.app.role.RoleManager.ROLE_HOME))
+        }
         val apps = loadLaunchableApps()
         val battery = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val level = battery?.getIntExtra("level", -1) ?: -1
