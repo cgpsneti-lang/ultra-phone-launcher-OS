@@ -136,7 +136,7 @@ class MainActivity : ComponentActivity() {
                     torchOn = torchOn,
                     toggleTorch = { if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) setTorch(!torchOn) else torchPermission.launch(Manifest.permission.CAMERA) },
                     openWifi = { safeStart(Intent(Settings.Panel.ACTION_WIFI)) },
-                    openBluetooth = { safeStart(Intent(Settings.Panel.ACTION_BLUETOOTH)) },
+                    openBluetooth = { safeStart(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) },
                     openDisplay = { safeStart(Intent(Settings.ACTION_DISPLAY_SETTINGS)) }
                 )
             }
