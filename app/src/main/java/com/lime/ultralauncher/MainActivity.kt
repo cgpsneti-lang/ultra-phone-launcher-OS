@@ -202,7 +202,7 @@ private fun Launcher(
     dial: () -> Unit, messages: () -> Unit, contacts: () -> Unit, weather: () -> Unit,
     defaultHome: () -> Unit, systemSettings: () -> Unit, pickWallpaper: () -> Unit
 ) {
-    var drawer by remember { mutableStateOf(true) }
+    var drawer by remember { mutableStateOf(false) }
     var settings by remember { mutableStateOf(false) }
     var red by remember { mutableStateOf(false) }
     LaunchedEffect(active, cycle, drawer, settings) {
@@ -233,7 +233,6 @@ private fun Launcher(
         Box(Modifier.fillMaxSize().pointerInput(pickWallpaper) { detectTapGestures(onLongPress = { pickWallpaper() }) }) {
             RibbonWallpaper(phase)
         }
-        SideNeonGlow(phase)
         Crossfade(targetState = drawer, animationSpec = tween(240), label = "Drawer") { open ->
             if (open) {
                 AppDrawer(apps, accent, secondary, { drawer = false }, launch)
@@ -299,32 +298,22 @@ private fun Launcher(
                             }
                         }
                         Column {
-                            Row(Modifier.fillMaxWidth().padding(bottom = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text("APP DISPLAY", color = accent, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 2.sp, modifier = Modifier.weight(1f))
-                                IconButton(onClick = { pagerScope.launch { pager.animateScrollToPage((pager.currentPage - 1).coerceAtLeast(0)) } }, enabled = pager.currentPage > 0) { Icon(Icons.Filled.ChevronLeft, "Previous app page", tint = White) }
-                                Text("${pager.currentPage + 1} / ${pages.size.coerceAtLeast(1)}", color = Soft, fontSize = 11.sp)
-                                IconButton(onClick = { pagerScope.launch { pager.animateScrollToPage((pager.currentPage + 1).coerceAtMost(pages.lastIndex.coerceAtLeast(0))) } }, enabled = pager.currentPage < pages.lastIndex) { Icon(Icons.Filled.ChevronRight, "Next app page", tint = White) }
+                            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("APP DISPLAY", color = accent, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 2.sp)
+                                Spacer(Modifier.weight(1f))
+                                Text("Swipe icons", color = Soft, fontSize = 10.sp)
                             }
-                            HorizontalPager(state = pager, modifier = Modifier.fillMaxWidth()) { page ->
-                                val entries = pages.getOrNull(page).orEmpty()
-                                Column(verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 18.dp)) {
-                                    repeat(2) { row ->
-                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                                            repeat(4) { col ->
-                                                val app = entries.getOrNull(row * 4 + col)
-                                                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                                                    if (app != null) AppTile(app, accent, secondary, iconSize, { launch(app) })
-                                                    else Spacer(Modifier.size(iconSize))
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            Row(Modifier.fillMaxWidth().padding(vertical = 9.dp), horizontalArrangement = Arrangement.Center) {
-                                repeat(pages.size.coerceIn(1, 7)) { index ->
-                                    Box(Modifier.padding(horizontal = 3.dp).size(7.dp).clip(CircleShape)
-                                        .background(if (index == pager.currentPage.coerceAtMost(6)) White else White.copy(alpha = .3f)))
+                            Row(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                                    .background(Color(0xFF08142C).copy(alpha = .72f))
+                                    .border(1.dp, accent.copy(alpha = .55f), RoundedCornerShape(18.dp))
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 9.dp, vertical = 9.dp),
+                                horizontalArrangement = Arrangement.spacedBy(13.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                ordered.forEach { app ->
+                                    AppStripTile(app, accent, secondary) { launch(app) }
                                 }
                             }
                         }
@@ -332,7 +321,7 @@ private fun Launcher(
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                                 DockButton(Icons.Filled.Phone, "Phone", Color(0xFF0DCE69), dial)
                                 DockButton(Icons.Filled.Message, "Messages", Color(0xFF058CFF), messages)
-                                DockButton(Icons.Filled.Apps, "All apps", secondary, { drawer = true })
+                                DockButton(Icons.Filled.ChromeReaderMode, "Browser", secondary, { val browser = apps.firstOrNull { it.component.packageName == "com.android.chrome" }; if (browser != null) launch(browser) else weather() })
                                 DockButton(Icons.Filled.Person, "Contacts", Color(0xFF126BFF), contacts)
                                 DockButton(Icons.Filled.Settings, "Ultra settings", Color(0xFF526587), { settings = true })
                                 DockButton(Icons.Filled.Wallpaper, "Change wallpaper", secondary, pickWallpaper)
@@ -349,6 +338,9 @@ private fun Launcher(
                 }
             }
         }
+    }
+
+        SideNeonGlow(phase)
     }
 
     if (settings) {
@@ -376,12 +368,12 @@ private fun Launcher(
 private fun SideNeonGlow(phase: Float) {
     Canvas(Modifier.fillMaxSize()) {
         val edge = lerp(Color(0xFF00CFFF), Color(0xFFFF243F), phase)
-        val width = size.width * .085f
-        drawRect(Brush.horizontalGradient(listOf(edge.copy(alpha = .38f), Color.Transparent)), size = androidx.compose.ui.geometry.Size(width, size.height))
-        drawRect(Brush.horizontalGradient(listOf(Color.Transparent, edge.copy(alpha = .38f))),
+        val width = size.width * .12f
+        drawRect(Brush.horizontalGradient(listOf(edge.copy(alpha = .72f), edge.copy(alpha = .28f), Color.Transparent)), size = androidx.compose.ui.geometry.Size(width, size.height))
+        drawRect(Brush.horizontalGradient(listOf(Color.Transparent, edge.copy(alpha = .28f), edge.copy(alpha = .72f))),
             topLeft = Offset(size.width - width, 0f), size = androidx.compose.ui.geometry.Size(width, size.height))
-        drawLine(edge.copy(alpha = .8f), Offset(2f, 0f), Offset(2f, size.height), strokeWidth = 3.dp.toPx())
-        drawLine(edge.copy(alpha = .8f), Offset(size.width - 2f, 0f), Offset(size.width - 2f, size.height), strokeWidth = 3.dp.toPx())
+        drawLine(edge, Offset(3f, 0f), Offset(3f, size.height), strokeWidth = 5.dp.toPx())
+        drawLine(edge, Offset(size.width - 3f, 0f), Offset(size.width - 3f, size.height), strokeWidth = 5.dp.toPx())
     }
 }
 
@@ -425,6 +417,26 @@ private fun RibbonWallpaper(phase: Float) {
         ribbon(Offset(w*1.16f,h*.64f), Offset(w*.04f,h*1.03f), Offset(-w*.04f,h*.79f),
             Offset(w*.83f,h*.89f), w*.20f, purple)
         drawRect(Brush.verticalGradient(listOf(base.copy(alpha = .15f), Color.Transparent, base.copy(alpha = .17f))))
+    }
+}
+
+@Composable
+private fun AppStripTile(app: LaunchApp, accent: Color, secondary: Color, click: () -> Unit) {
+    Column(
+        Modifier.width(54.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = click).padding(3.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            Modifier.size(43.dp).clip(RoundedCornerShape(13.dp))
+                .background(Brush.radialGradient(listOf(Color(0xFF203B68), Night)))
+                .border(1.5.dp, Brush.linearGradient(listOf(secondary, accent)), RoundedCornerShape(13.dp))
+                .padding(7.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Image(app.icon, contentDescription = app.title, modifier = Modifier.fillMaxSize())
+        }
+        Spacer(Modifier.height(3.dp))
+        Text(app.title, color = White, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
