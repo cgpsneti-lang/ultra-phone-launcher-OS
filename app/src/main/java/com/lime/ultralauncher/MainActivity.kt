@@ -1,11 +1,13 @@
 package com.lime.ultralauncher
 
+import android.app.WallpaperManager
 import android.app.role.RoleManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas as AndroidCanvas
 import android.net.Uri
 import android.os.Build
@@ -25,6 +27,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.pager.HorizontalPager
@@ -52,6 +55,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -73,6 +77,18 @@ class MainActivity : ComponentActivity() {
     private var foreground by mutableStateOf(false)
     private var resumeCount by mutableStateOf(0)
     private val homeRoleRequest = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { }
+    private val wallpaperPicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            runCatching {
+                contentResolver.openInputStream(uri)?.use { stream ->
+                    val bitmap = BitmapFactory.decodeStream(stream) ?: error("Could not read image")
+                    WallpaperManager.getInstance(this).setBitmap(bitmap, null, true,
+                        WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK)
+                } ?: error("Could not open image")
+                Toast.makeText(this, "Wallpaper applied to Home and Lock screens", Toast.LENGTH_LONG).show()
+            }.onFailure { Toast.makeText(this, "Could not apply wallpaper", Toast.LENGTH_LONG).show() }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -110,10 +126,7 @@ class MainActivity : ComponentActivity() {
                     weather = { safeStart(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=local+weather"))) },
                     defaultHome = { requestHome() },
                     systemSettings = { safeStart(Intent(Settings.ACTION_SETTINGS)) },
-                    privacySettings = { safeStart(Intent(Settings.ACTION_PRIVACY_SETTINGS)) },
-                    soundSettings = { safeStart(Intent(Settings.ACTION_SOUND_SETTINGS)) },
-                    displaySettings = { safeStart(Intent(Settings.ACTION_DISPLAY_SETTINGS)) },
-                    appSettings = { safeStart(Intent(Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS)) }
+                    pickWallpaper = { wallpaperPicker.launch("image/*") }
                 )
             }
             LaunchedEffect(foreground) {
@@ -187,16 +200,10 @@ private fun Launcher(
     apps: List<LaunchApp>, stats: PhoneStats, active: Boolean, cycle: Boolean,
     onCycle: (Boolean) -> Unit, launch: (LaunchApp) -> Unit,
     dial: () -> Unit, messages: () -> Unit, contacts: () -> Unit, weather: () -> Unit,
-    defaultHome: () -> Unit, systemSettings: () -> Unit,
-    privacySettings: () -> Unit, soundSettings: () -> Unit,
-    displaySettings: () -> Unit, appSettings: () -> Unit
+    defaultHome: () -> Unit, systemSettings: () -> Unit, pickWallpaper: () -> Unit
 ) {
     var drawer by remember { mutableStateOf(false) }
     var settings by remember { mutableStateOf(false) }
-    var ultraHub by remember { mutableStateOf(false) }
-    var lockStudio by remember { mutableStateOf(false) }
-    var lockStyle by remember { mutableStateOf("Neon Digital") }
-    var spatialHome by remember { mutableStateOf(true) }
     var red by remember { mutableStateOf(false) }
     LaunchedEffect(active, cycle, drawer, settings) {
         red = false
@@ -223,7 +230,10 @@ private fun Launcher(
     }
     BackHandler(enabled = drawer) { drawer = false }
     Box(Modifier.fillMaxSize().background(Night)) {
-        RibbonWallpaper(phase)
+        Box(Modifier.fillMaxSize().pointerInput(pickWallpaper) { detectTapGestures(onLongPress = { pickWallpaper() }) }) {
+            RibbonWallpaper(phase)
+        }
+        SideNeonGlow(phase)
         Crossfade(targetState = drawer, animationSpec = tween(240), label = "Drawer") { open ->
             if (open) {
                 AppDrawer(apps, accent, secondary, { drawer = false }, launch)
@@ -241,23 +251,9 @@ private fun Launcher(
                     val iconSize = if (compact) 55.dp else 68.dp
                     val pages = remember(ordered) { ordered.chunked(8) }
                     val pager = rememberPagerState(pageCount = { pages.size.coerceAtLeast(1) })
+                    val pagerScope = rememberCoroutineScope()
                     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
                         Column(verticalArrangement = Arrangement.spacedBy(if (compact) 9.dp else 15.dp)) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                                Row(
-                                    Modifier.clip(CircleShape).background(Color(0xFF080D25).copy(alpha = .92f))
-                                        .border(1.dp, accent.copy(alpha = .7f), CircleShape)
-                                        .clickable { ultraHub = true }.padding(horizontal = 15.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)
-                                ) {
-                                    Icon(if (stats.charging) Icons.Filled.BatteryChargingFull else Icons.Filled.BatteryStd,
-                                        null, tint = accent, modifier = Modifier.size(16.dp))
-                                    Text(
-                                        if (stats.charging) "ULTRA ISLAND • CHARGING" else "ULTRA ISLAND • " + (stats.battery?.let { it.toString() + "% BATTERY" } ?: "READY"),
-                                        color = White, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp
-                                    )
-                                }
-                            }
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Column(Modifier.weight(1f)) {
                                     Row(verticalAlignment = Alignment.Bottom) {
@@ -303,6 +299,12 @@ private fun Launcher(
                             }
                         }
                         Column {
+                            Row(Modifier.fillMaxWidth().padding(bottom = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("APP DISPLAY", color = accent, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 2.sp, modifier = Modifier.weight(1f))
+                                IconButton(onClick = { pagerScope.launch { pager.animateScrollToPage((pager.currentPage - 1).coerceAtLeast(0)) } }, enabled = pager.currentPage > 0) { Icon(Icons.Filled.ChevronLeft, "Previous app page", tint = White) }
+                                Text("${pager.currentPage + 1} / ${pages.size.coerceAtLeast(1)}", color = Soft, fontSize = 11.sp)
+                                IconButton(onClick = { pagerScope.launch { pager.animateScrollToPage((pager.currentPage + 1).coerceAtMost(pages.lastIndex.coerceAtLeast(0))) } }, enabled = pager.currentPage < pages.lastIndex) { Icon(Icons.Filled.ChevronRight, "Next app page", tint = White) }
+                            }
                             HorizontalPager(state = pager, modifier = Modifier.fillMaxWidth()) { page ->
                                 val entries = pages.getOrNull(page).orEmpty()
                                 Column(verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 18.dp)) {
@@ -333,13 +335,13 @@ private fun Launcher(
                                 DockButton(Icons.Filled.Apps, "All apps", secondary, { drawer = true })
                                 DockButton(Icons.Filled.Person, "Contacts", Color(0xFF126BFF), contacts)
                                 DockButton(Icons.Filled.Settings, "Ultra settings", Color(0xFF526587), { settings = true })
-                                DockButton(Icons.Filled.AutoAwesome, "Ultra Hub", secondary, { ultraHub = true })
+                                DockButton(Icons.Filled.Wallpaper, "Change wallpaper", secondary, pickWallpaper)
                             }
                             Row(Modifier.fillMaxWidth().padding(top = 13.dp), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Box(Modifier.weight(1f).height(1.dp).background(White.copy(alpha = .62f)))
                                 Icon(Icons.Filled.DateRange, null, tint = White, modifier = Modifier.size(18.dp))
-                                Text(date, color = White, fontSize = 12.sp, maxLines = 1)
+                                Text("Hold wallpaper to change", color = Soft, fontSize = 10.sp, maxLines = 1)
                                 Box(Modifier.weight(1f).height(1.dp).background(White.copy(alpha = .62f)))
                             }
                         }
@@ -349,50 +351,6 @@ private fun Launcher(
         }
     }
 
-    if (ultraHub) {
-        AlertDialog(
-            onDismissRequest = { ultraHub = false },
-            title = { Text("Ultra Hub") },
-            text = {
-                Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Extra phone tools. Android-controlled features open the relevant system settings.", color = Soft, fontSize = 12.sp)
-                    FeatureAction("Notification Island", "Live battery and charging status. Notification content needs a notification-listener service.", Icons.Filled.BatteryChargingFull) { ultraHub = false }
-                    FeatureAction("Lock Screen Studio", "Choose a clock preview style. Android still owns the secure lock screen.", Icons.Filled.Lock) { lockStudio = true; ultraHub = false }
-                    FeatureAction("Icon Morphing", "Smooth Compose transitions are used when opening the app drawer and pages.", Icons.Filled.AutoAwesome) { ultraHub = false }
-                    FeatureAction("Ultra Multitasking", "Open Android app management; recent-task controls remain system-managed.", Icons.Filled.ViewCarousel) { appSettings(); ultraHub = false }
-                    FeatureAction("Battery Intelligence", "Live battery state" + (stats.temperatureC?.let { " • " + String.format(Locale.getDefault(), "%.1f°C", it) } ?: "") + (if (stats.charging) " • Charging" else ""), Icons.Filled.BatteryFull) { ultraHub = false }
-                    FeatureAction("Sound & Haptics Studio", "Open system sound and vibration controls.", Icons.Filled.GraphicEq) { soundSettings(); ultraHub = false }
-                    FeatureAction("Privacy Dashboard", "Review privacy controls and permission access.", Icons.Filled.Security) { privacySettings(); ultraHub = false }
-                    FeatureAction("Ultra Desktop Mode", "Open display settings for supported external-display options.", Icons.Filled.DesktopWindows) { displaySettings(); ultraHub = false }
-                    FeatureAction("Spatial Home", "Toggle layered depth styling for launcher cards.", Icons.Filled.Layers) { spatialHome = !spatialHome }
-                    FeatureAction("Haptic & Sound Studio", "Open system touch and vibration preferences.", Icons.Filled.Vibration) { soundSettings(); ultraHub = false }
-                    Text(if (spatialHome) "Spatial depth effects: ON" else "Spatial depth effects: OFF", color = Cyan, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                }
-            },
-            confirmButton = { TextButton(onClick = { ultraHub = false }) { Text("Close") } }
-        )
-    }
-    if (lockStudio) {
-        AlertDialog(
-            onDismissRequest = { lockStudio = false },
-            title = { Text("Lock Screen Studio") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Choose a clock preview style for Ultra. This does not replace Android's secure lock screen.", color = Soft, fontSize = 12.sp)
-                    listOf("Neon Digital", "Minimal", "Spectrum").forEach { style ->
-                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                            .background(if (lockStyle == style) Cyan.copy(alpha = .18f) else Color.White.copy(alpha = .04f))
-                            .clickable { lockStyle = style }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(style, modifier = Modifier.weight(1f), color = White)
-                            if (lockStyle == style) Icon(Icons.Filled.Check, null, tint = Cyan)
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { lockStudio = false }) { Text("Save preview") } }
-        )
-    }
     if (settings) {
         AlertDialog(
             onDismissRequest = { settings = false },
@@ -411,6 +369,19 @@ private fun Launcher(
             },
             confirmButton = { TextButton(onClick = { settings = false }) { Text("Done") } }
         )
+    }
+}
+
+@Composable
+private fun SideNeonGlow(phase: Float) {
+    Canvas(Modifier.fillMaxSize()) {
+        val edge = lerp(Color(0xFF00CFFF), Color(0xFFFF243F), phase)
+        val width = size.width * .085f
+        drawRect(Brush.horizontalGradient(listOf(edge.copy(alpha = .38f), Color.Transparent)), size = androidx.compose.ui.geometry.Size(width, size.height))
+        drawRect(Brush.horizontalGradient(listOf(Color.Transparent, edge.copy(alpha = .38f))),
+            topLeft = Offset(size.width - width, 0f), size = androidx.compose.ui.geometry.Size(width, size.height))
+        drawLine(edge.copy(alpha = .8f), Offset(2f, 0f), Offset(2f, size.height), strokeWidth = 3.dp.toPx())
+        drawLine(edge.copy(alpha = .8f), Offset(size.width - 2f, 0f), Offset(size.width - 2f, size.height), strokeWidth = 3.dp.toPx())
     }
 }
 
@@ -480,20 +451,6 @@ private fun DockButton(icon: ImageVector, label: String, tint: Color, click: () 
     }
 }
 
-
-@Composable
-private fun FeatureAction(title: String, description: String, icon: ImageVector, click: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-        .background(Color.White.copy(alpha = .055f)).clickable(onClick = click).padding(11.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-        Icon(icon, null, tint = Cyan, modifier = Modifier.size(25.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(title, color = White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-            Text(description, color = Soft, fontSize = 11.sp)
-        }
-        Icon(Icons.Filled.ChevronRight, null, tint = Soft)
-    }
-}
 
 @Composable
 private fun AppDrawer(apps: List<LaunchApp>, accent: Color, secondary: Color, close: () -> Unit, launch: (LaunchApp) -> Unit) {
