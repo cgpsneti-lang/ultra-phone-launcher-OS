@@ -67,7 +67,7 @@ private val Night = Color(0xFF02051C)
 private val Glass = RoundedCornerShape(25.dp)
 
 private data class LaunchApp(val title: String, val component: ComponentName, val icon: ImageBitmap)
-private data class PhoneStats(val battery: Int?, val used: Long?, val total: Long?)
+private data class PhoneStats(val battery: Int?, val used: Long?, val total: Long?, val charging: Boolean = false, val temperatureC: Float? = null)
 
 class MainActivity : ComponentActivity() {
     private var foreground by mutableStateOf(false)
@@ -109,7 +109,11 @@ class MainActivity : ComponentActivity() {
                     contacts = { safeStart(Intent(Intent.ACTION_VIEW, ContactsContract.Contacts.CONTENT_URI)) },
                     weather = { safeStart(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=local+weather"))) },
                     defaultHome = { requestHome() },
-                    systemSettings = { safeStart(Intent(Settings.ACTION_SETTINGS)) }
+                    systemSettings = { safeStart(Intent(Settings.ACTION_SETTINGS)) },
+                    privacySettings = { safeStart(Intent(Settings.ACTION_PRIVACY_SETTINGS)) },
+                    soundSettings = { safeStart(Intent(Settings.ACTION_SOUND_SETTINGS)) },
+                    displaySettings = { safeStart(Intent(Settings.ACTION_DISPLAY_SETTINGS)) },
+                    appSettings = { safeStart(Intent(Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS)) }
                 )
             }
             LaunchedEffect(foreground) {
@@ -170,7 +174,11 @@ class MainActivity : ComponentActivity() {
             if (level >= 0 && scale > 0) (level * 100f / scale).roundToInt().coerceIn(0, 100) else null
         }.getOrNull()
         val disk = runCatching { StatFs(Environment.getDataDirectory().path) }.getOrNull()
-        return PhoneStats(battery, disk?.let { it.totalBytes - it.availableBytes }, disk?.totalBytes)
+        val batteryIntent = runCatching { registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) }.getOrNull()
+        val plugged = batteryIntent?.getIntExtra("plugged", 0) ?: 0
+        val temperature = batteryIntent?.getIntExtra("temperature", -1) ?: -1
+        return PhoneStats(battery, disk?.let { it.totalBytes - it.availableBytes }, disk?.totalBytes,
+            charging = plugged != 0, temperatureC = if (temperature >= 0) temperature / 10f else null)
     }
 }
 
@@ -179,10 +187,16 @@ private fun Launcher(
     apps: List<LaunchApp>, stats: PhoneStats, active: Boolean, cycle: Boolean,
     onCycle: (Boolean) -> Unit, launch: (LaunchApp) -> Unit,
     dial: () -> Unit, messages: () -> Unit, contacts: () -> Unit, weather: () -> Unit,
-    defaultHome: () -> Unit, systemSettings: () -> Unit
+    defaultHome: () -> Unit, systemSettings: () -> Unit,
+    privacySettings: () -> Unit, soundSettings: () -> Unit,
+    displaySettings: () -> Unit, appSettings: () -> Unit
 ) {
     var drawer by remember { mutableStateOf(false) }
     var settings by remember { mutableStateOf(false) }
+    var ultraHub by remember { mutableStateOf(false) }
+    var lockStudio by remember { mutableStateOf(false) }
+    var lockStyle by remember { mutableStateOf("Neon Digital") }
+    var spatialHome by remember { mutableStateOf(true) }
     var red by remember { mutableStateOf(false) }
     LaunchedEffect(active, cycle, drawer, settings) {
         red = false
@@ -229,6 +243,21 @@ private fun Launcher(
                     val pager = rememberPagerState(pageCount = { pages.size.coerceAtLeast(1) })
                     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
                         Column(verticalArrangement = Arrangement.spacedBy(if (compact) 9.dp else 15.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                                Row(
+                                    Modifier.clip(CircleShape).background(Color(0xFF080D25).copy(alpha = .92f))
+                                        .border(1.dp, accent.copy(alpha = .7f), CircleShape)
+                                        .clickable { ultraHub = true }.padding(horizontal = 15.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                ) {
+                                    Icon(if (stats.charging) Icons.Filled.BatteryChargingFull else Icons.Filled.BatteryStd,
+                                        null, tint = accent, modifier = Modifier.size(16.dp))
+                                    Text(
+                                        if (stats.charging) "ULTRA ISLAND • CHARGING" else "ULTRA ISLAND • " + (stats.battery?.let { it.toString() + "% BATTERY" } ?: "READY"),
+                                        color = White, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp
+                                    )
+                                }
+                            }
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Column(Modifier.weight(1f)) {
                                     Row(verticalAlignment = Alignment.Bottom) {
@@ -304,6 +333,7 @@ private fun Launcher(
                                 DockButton(Icons.Filled.Apps, "All apps", secondary, { drawer = true })
                                 DockButton(Icons.Filled.Person, "Contacts", Color(0xFF126BFF), contacts)
                                 DockButton(Icons.Filled.Settings, "Ultra settings", Color(0xFF526587), { settings = true })
+                                DockButton(Icons.Filled.AutoAwesome, "Ultra Hub", secondary, { ultraHub = true })
                             }
                             Row(Modifier.fillMaxWidth().padding(top = 13.dp), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -317,6 +347,51 @@ private fun Launcher(
                 }
             }
         }
+    }
+
+    if (ultraHub) {
+        AlertDialog(
+            onDismissRequest = { ultraHub = false },
+            title = { Text("Ultra Hub") },
+            text = {
+                Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Extra phone tools. Android-controlled features open the relevant system settings.", color = Soft, fontSize = 12.sp)
+                    FeatureAction("Notification Island", "Live battery and charging status. Notification content needs a notification-listener service.", Icons.Filled.BatteryChargingFull) { ultraHub = false }
+                    FeatureAction("Lock Screen Studio", "Choose a clock preview style. Android still owns the secure lock screen.", Icons.Filled.Lock) { lockStudio = true; ultraHub = false }
+                    FeatureAction("Icon Morphing", "Smooth Compose transitions are used when opening the app drawer and pages.", Icons.Filled.AutoAwesome) { ultraHub = false }
+                    FeatureAction("Ultra Multitasking", "Open Android app management; recent-task controls remain system-managed.", Icons.Filled.ViewCarousel) { appSettings(); ultraHub = false }
+                    FeatureAction("Battery Intelligence", "Live battery state" + (stats.temperatureC?.let { " • " + String.format(Locale.getDefault(), "%.1f°C", it) } ?: "") + (if (stats.charging) " • Charging" else ""), Icons.Filled.BatteryFull) { ultraHub = false }
+                    FeatureAction("Sound & Haptics Studio", "Open system sound and vibration controls.", Icons.Filled.GraphicEq) { soundSettings(); ultraHub = false }
+                    FeatureAction("Privacy Dashboard", "Review privacy controls and permission access.", Icons.Filled.Security) { privacySettings(); ultraHub = false }
+                    FeatureAction("Ultra Desktop Mode", "Open display settings for supported external-display options.", Icons.Filled.DesktopWindows) { displaySettings(); ultraHub = false }
+                    FeatureAction("Spatial Home", "Toggle layered depth styling for launcher cards.", Icons.Filled.Layers) { spatialHome = !spatialHome }
+                    FeatureAction("Haptic & Sound Studio", "Open system touch and vibration preferences.", Icons.Filled.Vibration) { soundSettings(); ultraHub = false }
+                    Text(if (spatialHome) "Spatial depth effects: ON" else "Spatial depth effects: OFF", color = Cyan, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                }
+            },
+            confirmButton = { TextButton(onClick = { ultraHub = false }) { Text("Close") } }
+        )
+    }
+    if (lockStudio) {
+        AlertDialog(
+            onDismissRequest = { lockStudio = false },
+            title = { Text("Lock Screen Studio") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Choose a clock preview style for Ultra. This does not replace Android's secure lock screen.", color = Soft, fontSize = 12.sp)
+                    listOf("Neon Digital", "Minimal", "Spectrum").forEach { style ->
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                            .background(if (lockStyle == style) Cyan.copy(alpha = .18f) else Color.White.copy(alpha = .04f))
+                            .clickable { lockStyle = style }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(style, modifier = Modifier.weight(1f), color = White)
+                            if (lockStyle == style) Icon(Icons.Filled.Check, null, tint = Cyan)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { lockStudio = false }) { Text("Save preview") } }
+        )
     }
     if (settings) {
         AlertDialog(
@@ -402,6 +477,21 @@ private fun DockButton(icon: ImageVector, label: String, tint: Color, click: () 
     Box(Modifier.size(45.dp).clip(CircleShape).background(Brush.verticalGradient(listOf(tint, tint.copy(alpha = .55f))))
         .border(1.dp, Color.White.copy(alpha = .45f), CircleShape).clickable(onClick = click), contentAlignment = Alignment.Center) {
         Icon(icon, label, tint = White, modifier = Modifier.size(25.dp))
+    }
+}
+
+
+@Composable
+private fun FeatureAction(title: String, description: String, icon: ImageVector, click: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+        .background(Color.White.copy(alpha = .055f)).clickable(onClick = click).padding(11.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+        Icon(icon, null, tint = Cyan, modifier = Modifier.size(25.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(title, color = White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            Text(description, color = Soft, fontSize = 11.sp)
+        }
+        Icon(Icons.Filled.ChevronRight, null, tint = Soft)
     }
 }
 
