@@ -319,10 +319,12 @@ private fun Launcher(
                             }
                         }
                         Column {
-                            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(12.dp)).clickable { drawer = true }.padding(horizontal = 8.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text("APP DISPLAY", color = accent, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 2.sp)
                                 Spacer(Modifier.weight(1f))
-                                Text("Swipe icons", color = Soft, fontSize = 10.sp)
+                                Icon(Icons.Filled.Search, "Search all installed apps", tint = accent, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text("SEARCH ALL APPS", color = Soft, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                             }
                             Row(
                                 Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
@@ -576,7 +578,14 @@ private fun DockButton(icon: ImageVector, label: String, tint: Color, click: () 
 @Composable
 private fun AppDrawer(apps: List<LaunchApp>, accent: Color, secondary: Color, close: () -> Unit, launch: (LaunchApp) -> Unit) {
     var search by remember { mutableStateOf("") }
-    val matches = remember(apps, search) { apps.filter { it.title.contains(search, ignoreCase = true) } }
+    val query = search.trim()
+    val matches = remember(apps, query) {
+        if (query.isBlank()) apps
+        else apps.filter { app ->
+            app.title.contains(query, ignoreCase = true) ||
+                app.component.packageName.contains(query, ignoreCase = true)
+        }
+    }
     Column(Modifier.fillMaxSize().background(Night.copy(alpha = .76f)).systemBarsPadding().padding(18.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("APP DISPLAY", color = White, fontSize = 25.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.5.sp, modifier = Modifier.weight(1f))
@@ -593,7 +602,7 @@ private fun AppDrawer(apps: List<LaunchApp>, accent: Color, secondary: Color, cl
             if (search.isNotEmpty()) IconButton(onClick = { search = "" }) { Icon(Icons.Filled.Close, "Clear search", tint = White) }
         }
         Spacer(Modifier.height(18.dp))
-        if (matches.isEmpty()) Text(if (apps.isEmpty()) "Loading apps…" else "No matching apps", color = Soft)
+        if (matches.isEmpty()) Text(if (apps.isEmpty()) "No launchable apps found. Check Android app visibility." else "No apps match “$query”", color = Soft)
         LazyVerticalGrid(GridCells.Fixed(4), modifier = Modifier.weight(1f), contentPadding = PaddingValues(bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             items(matches, key = { it.component.flattenToString() }) { app ->
